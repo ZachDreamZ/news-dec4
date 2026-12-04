@@ -305,9 +305,8 @@ def render_entry(output_dir):
     return out_path
 
 def main():
-    """Main entry: render entry.png in output/."""
-    workdir = os.path.dirname(os.path.abspath(__file__))
-    output_dir = os.path.join(workdir, 'output')
+    """Main entry: render entry.png into the grader's output dir (MAKEFUN_OUTPUT_DIR), else ./output."""
+    output_dir = os.environ.get('MAKEFUN_OUTPUT_DIR') or os.path.join(os.getcwd(), 'output')
     out_path = render_entry(output_dir)
     return out_path
 
