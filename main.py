@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """news-image-20261204, entry v2 - copy entry.png to output directory."""
 
+import hashlib
 import os
 import sys
 
@@ -8,6 +9,12 @@ PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 
 def main():
+    # Parse command-line arguments
+    import argparse
+    parser = argparse.ArgumentParser(description='Copy entry.png to output directory')
+    parser.add_argument('--shasum', action='store_true', help='Print SHA256 of written bytes')
+    args = parser.parse_args()
+
     # Locate entry.png in the same directory as this script
     here = os.path.dirname(os.path.abspath(__file__))
     src = os.path.join(here, 'entry.png')
@@ -59,7 +66,11 @@ def main():
         f.write(data)
 
     # Print success message
-    print(f"{out_path} {len(data)}")
+    if args.shasum:
+        sha256 = hashlib.sha256(data).hexdigest()
+        print(f"{out_path} {len(data)} {sha256}")
+    else:
+        print(f"{out_path} {len(data)}")
     sys.exit(0)
 
 

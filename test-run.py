@@ -144,6 +144,58 @@ def main():
     for d in dirs:
         shutil.rmtree(d)
 
+    # Test --shasum flag
+    tmp_dir = tempfile.mkdtemp()
+    out_dir = os.path.join(tmp_dir, 'output')
+    env = os.environ.copy()
+    env['MAKEFUN_OUTPUT_DIR'] = out_dir
+    env['PYTHONPATH'] = repo_root
+
+    # Run main.py with --shasum
+    result = subprocess.run(
+        [sys.executable, main_py, '--shasum'],
+        env=env,
+        capture_output=True,
+        text=True,
+        cwd=repo_root
+    )
+
+    if result.returncode != 0:
+        print(f"FAIL: --shasum run failed with exit code {result.returncode}")
+        print(result.stderr, file=sys.stderr)
+        shutil.rmtree(tmp_dir)
+        sys.exit(1)
+
+    # Parse --shasum output
+    parts = result.stdout.strip().split()
+    if len(parts) != 3:
+        print(f"FAIL: --shasum output format incorrect: {result.stdout}")
+        shutil.rmtree(tmp_dir)
+        sys.exit(1)
+
+    shasum_out_path = parts[0]
+    shasum_size = parts[1]
+    shasum_digest = parts[2]
+
+    expected_shasum = sha256_file(entry_png)
+    if shasum_digest != expected_shasum:
+        print(f"FAIL: --shasum digest mismatch. Expected {expected_shasum}, got {shasum_digest}")
+        shutil.rmtree(tmp_dir)
+        sys.exit(1)
+
+    if shasum_size != str(reference_size):
+        print(f"FAIL: --shasum size mismatch. Expected {reference_size}, got {shasum_size}")
+        shutil.rmtree(tmp_dir)
+        sys.exit(1)
+
+    if shasum_out_path != os.path.join(out_dir, 'entry.png'):
+        print(f"FAIL: --shasum output path mismatch. Expected {os.path.join(out_dir, 'entry.png')}, got {shasum_out_path}")
+        shutil.rmtree(tmp_dir)
+        sys.exit(1)
+
+    # Cleanup temp directory for --shasum test
+    shutil.rmtree(tmp_dir)
+
     # Success
     print(f"PASS {reference_sha256} {reference_size}")
     sys.exit(0)
