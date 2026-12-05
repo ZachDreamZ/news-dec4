@@ -1,129 +1,153 @@
 #!/usr/bin/env python3
-"""Proof harness: run main.py twice, verify byte-identical output.
-Check: sha256 match, size <= 1 MiB, dimensions <= 1024x1024.
-Print PASS/FAIL + sha256 + bytes.
-"""
+"""Test runner for news-image-20261204 entry v2."""
 
 import hashlib
 import os
 import shutil
-import struct
+import subprocess
 import sys
 import tempfile
-import importlib.util
 
-def import_main_from_path(path):
-    """Import main.py as a module from its path."""
-    spec = importlib.util.spec_from_file_location("main", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-def get_png_dimensions(path):
-    """Read PNG dimensions from IHDR chunk."""
-    with open(path, 'rb') as f:
-        # Skip signature
-        f.seek(8)
-        # Read chunk length and type
-        length = struct.unpack('>I', f.read(4))[0]
-        chunk_type = f.read(4)
-        if chunk_type != b'IHDR':
-            raise ValueError("First chunk is not IHDR")
-        # Read IHDR data (width, height follow)
-        data = f.read(length)
-        width, height = struct.unpack('>II', data[:8])
-        return width, height
 
 def sha256_file(path):
-    """Return SHA256 hash of file."""
+    """Return SHA256 hash of a file."""
     h = hashlib.sha256()
     with open(path, 'rb') as f:
-        for chunk in iter(lambda: f.read(8192), b''):
+        while chunk := f.read(8192):
             h.update(chunk)
     return h.hexdigest()
+
 
 def file_size(path):
     """Return file size in bytes."""
     return os.path.getsize(path)
 
-def run_test():
-    """Run the test harness."""
-    # Locate main.py
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    main_py = os.path.join(script_dir, 'main.py')
-    
-    if not os.path.exists(main_py):
-        print(f"FAIL: {main_py} not found")
-        return
-    
-    # Import main module
-    try:
-        main_mod = import_main_from_path(main_py)
-    except Exception as e:
-        print(f"FAIL: could not import main.py: {e}")
-        return
-    
-    # Run twice in separate temp dirs
+
+def is_valid_png(path):
+    """Check if file has valid PNG signature and IHDR."""
+    with open(path, 'rb') as f:
+        header = f.read(24)
+    if len(header) < 24:
+        return False
+    if header[:8] != b'\x89PNG\r\n\x1a\n':
+        return False
+    width = int.from_bytes(header[16:20], 'big')
+    height = int.from_bytes(header[20:24], 'big')
+    if not (1 <= width <= 1024 and 1 <= height <= 1024):
+        return False
+    return True
+
+
+def main():
+    repo_root = os.path.dirname(os.path.abspath(__file__))
+    main_py = os.path.join(repo_root, 'main.py')
+    entry_png = os.path.join(repo_root, 'entry.png')
+
+    # Verify entry.png exists
+    if not os.path.isfile(entry_png):
+        print(f"FAIL: entry.png not found at {entry_png}")
+        sys.exit(1)
+
+    # Read reference entry.png
+    with open(entry_png, 'rb') as f:
+        reference_data = f.read()
+
+    reference_sha256 = sha256_file(entry_png)
+    reference_size = file_size(entry_png)
+
+    # Validate reference entry.png
+    if not is_valid_png(entry_png):
+        print(f"FAIL: reference entry.png is not a valid PNG")
+        sys.exit(1)
+
+    # Run twice with separate temp directories
     dirs = []
-    outputs = []
-    
-    for run_idx in range(2):
-        tmpdir = tempfile.mkdtemp(prefix='news_test_run_')
-        dirs.append(tmpdir)
-        
-        # Override workdir in module by calling render_entry directly with explicit output
-        output_dir = os.path.join(tmpdir, 'output')
-        out_path = main_mod.render_entry(output_dir)
-        outputs.append(out_path)
-    
-    # Compare outputs
-    try:
-        # Check existence
-        for i, p in enumerate(outputs):
-            if not os.path.exists(p):
-                print(f"FAIL: run {i+1} output missing: {p}")
-                return
-        
-        # Read files
-        data0 = open(outputs[0], 'rb').read()
-        data1 = open(outputs[1], 'rb').read()
-        
-        # Byte-identical check
-        if data0 != data1:
-            print("FAIL: outputs differ (not byte-identical)")
-            return
-        
-        # SHA256
-        sha = sha256_file(outputs[0])
-        
-        # Size check (<= 1 MiB)
-        size = file_size(outputs[0])
-        if size > 1024 * 1024:
-            print(f"FAIL: size {size} bytes exceeds 1 MiB")
-            return
-        
-        # Dimensions check (<= 1024x1024)
-        w, h = get_png_dimensions(outputs[0])
-        if w > 1024 or h > 1024:
-            print(f"FAIL: dimensions {w}x{h} exceed 1024x1024")
-            return
-        
-        # Clean up
+    files = []
+    for i in range(2):
+        tmp_dir = tempfile.mkdtemp()
+        dirs.append(tmp_dir)
+        out_dir = os.path.join(tmp_dir, 'output')
+        env = os.environ.copy()
+        env['MAKEFUN_OUTPUT_DIR'] = out_dir
+        env['PYTHONPATH'] = repo_root
+
+        # Run main.py
+        result = subprocess.run(
+            [sys.executable, main_py],
+            env=env,
+            capture_output=True,
+            text=True,
+            cwd=repo_root
+        )
+
+        if result.returncode != 0:
+            print(f"FAIL: run {i+1} failed with exit code {result.returncode}")
+            print(result.stderr, file=sys.stderr)
+            for d in dirs:
+                shutil.rmtree(d)
+            sys.exit(1)
+
+        out_path = os.path.join(out_dir, 'entry.png')
+        if not os.path.isfile(out_path):
+            print(f"FAIL: run {i+1} did not produce entry.png")
+            for d in dirs:
+                shutil.rmtree(d)
+            sys.exit(1)
+
+        files.append(out_path)
+
+    # Compare both outputs
+    with open(files[0], 'rb') as f:
+        run1_data = f.read()
+    with open(files[1], 'rb') as f:
+        run2_data = f.read()
+
+    if run1_data != run2_data:
+        print(f"FAIL: outputs differ between runs")
         for d in dirs:
             shutil.rmtree(d)
-        
-        # All checks passed
-        print(f"PASS")
-        print(f"sha256: {sha}")
-        print(f"bytes: {size}")
-        return
-    
-    except Exception as e:
-        print(f"FAIL: {e}")
-        # Clean up on error
+        sys.exit(1)
+
+    # Verify outputs match entry.png
+    if run1_data != reference_data:
+        print(f"FAIL: outputs do not match entry.png")
         for d in dirs:
-            shutil.rmtree(d, ignore_errors=True)
-        return
+            shutil.rmtree(d)
+        sys.exit(1)
+
+    # Verify PNG validity
+    if not is_valid_png(files[0]):
+        print(f"FAIL: output is not a valid PNG")
+        for d in dirs:
+            shutil.rmtree(d)
+        sys.exit(1)
+
+    # Verify dimensions
+    with open(files[0], 'rb') as f:
+        header = f.read(24)
+    width = int.from_bytes(header[16:20], 'big')
+    height = int.from_bytes(header[20:24], 'big')
+    if width != 1024 or height != 1024:
+        print(f"FAIL: output dimensions are {width}x{height}, expected 1024x1024")
+        for d in dirs:
+            shutil.rmtree(d)
+        sys.exit(1)
+
+    # Verify size (at most 1 MiB)
+    if len(run1_data) > 1_048_576:
+        print(f"FAIL: output size {len(run1_data)} exceeds 1 MiB")
+        for d in dirs:
+            shutil.rmtree(d)
+        sys.exit(1)
+
+    # Cleanup temp directories
+    for d in dirs:
+        shutil.rmtree(d)
+
+    # Success
+    print(f"PASS {reference_sha256} {reference_size}")
+    sys.exit(0)
+
 
 if __name__ == '__main__':
-    run_test()
+    main()
